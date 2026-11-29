@@ -1,4 +1,6 @@
-# SiteGuard
+<h1 align="center">
+  <img src="docs/assets/siteguard-logo.svg" alt="SiteGuard" width="500">
+</h1>
 
 SiteGuard는 공사 현장 자재 구역의 사람과 개를 감지하고, 접근 구역과 체류 시간을 바탕으로 LED와 음향을 제어하는 오프라인 우선 Edge AI 엔진입니다. 카메라, 영상 파일, Mock 입력은 같은 추적·ROI·상태머신을 사용합니다. 현장 이벤트는 SQLite에 저장됩니다.
 
