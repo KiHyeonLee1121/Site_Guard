@@ -15,7 +15,7 @@ def parse(argv=None):
     parser = argparse.ArgumentParser(description="SiteGuard edge monitoring engine")
     parser.add_argument("--config", help="JSON-compatible YAML overlay")
     parser.add_argument("--source", choices=("mock", "camera", "video"))
-    parser.add_argument("--detector", "--backend", choices=("mock", "yolo", "jetson", "tensorrt"))
+    parser.add_argument("--detector", "--backend", choices=("mock", "yolo", "jetson", "tensorrt", "onnx"))
     parser.add_argument("--video", help="Input MP4/AVI path")
     parser.add_argument("--output-video", help="Save annotated video playback as a new MP4")
     parser.add_argument("--camera-index", type=int)
@@ -64,7 +64,8 @@ def config_for(args):
     ):
         target.update({key: value for key, value in pairs.items() if value is not None})
     if not args.model and (not selected["vision"]["model"] or selected["vision"]["backend"] != backend):
-        defaults = {"yolo": "models/local/yolo11n.pt", "jetson": "models/local/jetson"}
+        defaults = {"yolo": "models/local/yolo11n.pt", "jetson": "models/local/jetson",
+                    "onnx": "models/local/yolo11n.onnx"}
         if backend in defaults:
             vision_cfg["model"] = defaults[backend]
     if args.serial_port:

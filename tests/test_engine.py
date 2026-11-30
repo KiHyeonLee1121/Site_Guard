@@ -13,10 +13,10 @@ from siteguard.engine.state_machine import TrackState
 from siteguard.hardware.mock_hardware import MockActuator
 from siteguard.hardware.pir_manager import PIR
 from siteguard.pipeline import Pipeline
-from siteguard.schemas import OFF, Detection, TrackStatus
+from siteguard.schemas import OFF, Detection, Frame, TrackStatus
 from siteguard.vision.detector_mock import MockDetector
 from siteguard.vision.frame_manager import FrameGate
-from siteguard.vision.sources import MockSource
+from siteguard.vision.sources import MockSource, fixture
 from siteguard.vision.tracker import Tracker
 
 
@@ -27,11 +27,28 @@ class GeometryTests(unittest.TestCase):
         self.assertTrue(contains(points, (0.75, 0.75)))
         self.assertFalse(contains(points, (0.5, 0.9)))
 
-    def test_uses_foot_point_and_most_protective_zone(self):
+    def test_box_overlap_selects_highest_roi_independently_of_frame_size(self):
         payload = json.loads(EXAMPLE_ROI.read_text(encoding="utf-8"))
-        self.assertEqual(ROIManager.classify(payload, (65, 5, 85, 80), 100, 100), 3)
-        self.assertEqual(ROIManager.classify(payload, (130, 10, 170, 160), 200, 200), 3)
-        self.assertEqual(ROIManager.classify(payload, (43, 5, 57, 80), 100, 100), 2)
+        self.assertEqual(ROIManager.classify(payload, (25, 5, 45, 99), 100, 100), 2)
+        self.assertEqual(ROIManager.classify(payload, (50, 10, 90, 198), 200, 200), 2)
+        self.assertEqual(ROIManager.classify(payload, (46, 35, 70, 80), 100, 100), 3)
+        self.assertEqual(ROIManager.classify(payload, (0, 0, 100, 100), 100, 100), 3)
+
+    def test_box_touching_edge_or_corner_does_not_enter_roi(self):
+        payload = {"zones": [
+            {"level": 2, "points": [(.4, .4), (.8, .4), (.8, .8), (.4, .8)]}
+        ]}
+        for box in ((10, 45, 40, 60), (10, 10, 40, 40), (45, 45, 45, 65)):
+            with self.subTest(box=box):
+                self.assertEqual(ROIManager.classify(payload, box, 100, 100), 0)
+        self.assertEqual(ROIManager.classify(payload, (10, 45, 40.1, 60), 100, 100), 2)
+
+    def test_box_crossing_concave_polygon_arms_detects_overlap(self):
+        shape = [(.2, .2), (.8, .2), (.8, .8), (.6, .8), (.6, .4), (.4, .4), (.4, .8), (.2, .8)]
+        for points in (shape, shape[::-1]):
+            payload = {"zones": [{"level": 2, "points": points}]}
+            self.assertEqual(ROIManager.classify(payload, (44, 50, 56, 75), 100, 100), 0)
+            self.assertEqual(ROIManager.classify(payload, (10, 50, 90, 70), 100, 100), 2)
 
     def test_rejects_polygon_crossing_duplicates_and_bounds(self):
         examples = [
@@ -66,33 +83,35 @@ class StateTests(unittest.TestCase):
         self.assertAlmostEqual(timer.update(4.4, True), 0.4)
         self.assertEqual(timer.update(4.5, False), 0)
 
-    def test_critical_requires_consecutive_seen_frames(self):
+    def test_critical_requires_one_second_of_observed_dwell(self):
         state = TrackState(1, "person", self.policy)
         self.assertFalse(state.update(0.0, 3))
-        self.assertFalse(state.update(0.1, None))
-        self.assertFalse(state.update(0.2, 3))
-        self.assertEqual(state.update(0.3, 3)[0].kind, "critical")
+        self.assertFalse(state.update(0.5, 3))
+        self.assertFalse(state.update(0.999, 3))
+        self.assertEqual(state.update(1.0, 3)[0].kind, "critical")
 
     def test_boundary_hysteresis_and_confirmed_clear(self):
         state = TrackState(1, "person", self.policy)
         state.update(0, 3)
-        state.update(0.1, 3)
-        for t, roi in ((0.2, 1), (0.3, 3), (0.4, 2), (0.5, 1)):
+        state.update(0.5, 3)
+        state.update(1.0, 3)
+        for t, roi in ((1.1, 1), (1.2, 3), (1.3, 2), (1.4, 1)):
             state.update(t, roi)
         self.assertEqual(state.status().roi, 3)
         self.assertEqual(state.status().state, "CRITICAL")
-        state.update(0.7, 1)
+        state.update(1.6, 1)
         self.assertEqual(state.status().state, "CLEARING")
-        self.assertEqual(state.update(1.7, 1)[0].kind, "cleared")
+        self.assertEqual(state.update(2.6, 1)[0].kind, "cleared")
         self.assertEqual(state.status().state, "OBSERVING")
 
     def test_reannouncement_capped_and_review_emitted_once(self):
         state = TrackState(1, "dog", self.policy)
         state.update(0, 3)
-        state.update(0.1, 3)
-        self.assertEqual(state.update(12.2, 3)[0].kind, "reannouncement")
-        self.assertEqual(state.update(24.3, 3)[0].kind, "review_required")
-        self.assertFalse(state.update(36.4, 3))
+        state.update(0.5, 3)
+        state.update(1.0, 3)
+        self.assertEqual(state.update(13.1, 3)[0].kind, "reannouncement")
+        self.assertEqual(state.update(25.2, 3)[0].kind, "review_required")
+        self.assertFalse(state.update(37.3, 3))
         self.assertEqual(state.lost()[0].kind, "lost")
 
     def test_aggregate_severity_then_configured_class(self):
@@ -159,21 +178,32 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(events)
         self.assertTrue(all(output == OFF for _, output in outputs))
 
+    def test_box_across_roi1_and_roi2_applies_roi2_dwell_warning(self):
+        events = []
+        for index in range(22):
+            box = fixture("person", .32)
+            frame = Frame(None, 640, 480, index * .25, None, [box])
+            _, statuses, transitions, output, _, _ = self.engine.step(frame)
+            self.assertEqual(statuses[0].roi, 2)
+            events.extend(transitions)
+        self.assertEqual([event.kind for event in events], ["warning"])
+        self.assertEqual(output.sound, "voice_warning")
+
     def test_person_dwell_and_exit(self):
         events, outputs = self.simulate("roi2")
         self.assertEqual([event.kind for _, event in events], ["warning", "cleared"])
-        self.assertGreaterEqual(events[0][0], 5.5)
+        self.assertAlmostEqual(events[0][0], 1.5)
         self.assertTrue(any(output.sound == "voice_warning" for _, output in outputs))
         self.assertEqual(outputs[-1][1], OFF)
 
     def test_direct_roi3_and_dog_dwell(self):
         events, outputs = self.simulate("critical")
         self.assertEqual(events[0][1].kind, "critical")
-        self.assertAlmostEqual(events[0][0], 0.55)
+        self.assertAlmostEqual(events[0][0], 1.5)
         self.assertTrue(any(output.sound == "voice_critical" for _, output in outputs))
         events, outputs = self.simulate("dog")
         self.assertEqual(events[0][1].kind, "warning")
-        self.assertAlmostEqual(events[0][0], 3.5)
+        self.assertAlmostEqual(events[0][0], 1.5)
         self.assertTrue(any(output.sound == "tone_warning" for _, output in outputs))
 
     def test_multiple_objects_priority(self):

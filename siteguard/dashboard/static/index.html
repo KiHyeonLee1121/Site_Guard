@@ -3,56 +3,187 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>SiteGuard</title>
+  <meta name="theme-color" content="#111220">
+  <title>SiteGuard · 현장 관제</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header><div class="brand"><span class="brand-mark" aria-hidden="true"></span>SiteGuard</div><span id="mode" class="pill">연결 중</span></header>
-  <main>
-    <div class="heading"><h1>현장 모니터링</h1><span id="health" role="status">상태 불러오는 중</span></div>
-    <div class="layout">
-      <section class="panel vision">
-        <div class="section-head"><h2>감시 영상</h2><span id="resolution"></span></div>
-        <div id="viewport">
-          <img id="frame" alt="SiteGuard 카메라 또는 테스트 영상" hidden>
-          <canvas id="overlay" width="640" height="480" aria-label="감지 객체와 ROI"></canvas>
-          <span id="empty-frame">영상 입력 대기</span>
+  <svg class="icon-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2.5 20 6v5.5c0 4.5-3.1 7.9-8 10-4.9-2.1-8-5.5-8-10V6z"/><path d="m8.5 12 2.3 2.3 4.7-4.8"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><path d="M9 3H5a2 2 0 0 0-2 2v4m12-6h4a2 2 0 0 1 2 2v4M3 15v4a2 2 0 0 0 2 2h4m12-6v4a2 2 0 0 1-2 2h-4"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-log" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h3"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14 6 4 4M4 20l4.5-.9L20 7.6a1.4 1.4 0 0 0 0-2l-1.6-1.6a1.4 1.4 0 0 0-2 0L4.9 15.5z"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3m6-3v3m-6 12v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/><rect x="10" y="10" width="4" height="4" rx=".6"/></symbol>
+  </svg>
+
+  <a class="skip-link" href="#monitor">본문 바로가기</a>
+  <div class="shell">
+    <header class="rail">
+      <a class="brand" href="#monitor" aria-label="SiteGuard 관제 화면">
+        <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></span>
+        <span>Site<span class="brand-strong">Guard</span></span>
+      </a>
+      <nav class="nav" aria-label="대시보드 메뉴">
+        <a href="#monitor" aria-current="location" title="실시간 관제"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span>실시간 관제</span></a>
+        <a href="#roi-tools" title="ROI 설정"><svg class="icon" aria-hidden="true"><use href="#i-target"/></svg><span>ROI 설정</span></a>
+        <a href="#event-log" title="이벤트 기록"><svg class="icon" aria-hidden="true"><use href="#i-log"/></svg><span>이벤트 기록</span></a>
+      </nav>
+      <div class="rail-footer"><svg class="icon" aria-hidden="true"><use href="#i-chip"/></svg><span>Jetson Nano</span></div>
+    </header>
+
+    <main id="monitor" tabindex="-1">
+      <div class="page-head">
+        <h1>현장 모니터링</h1>
+        <span id="health" class="status-chip" role="status">상태 불러오는 중</span>
+      </div>
+
+      <section class="overview" aria-label="실시간 지표">
+        <div class="panel readout readout-fps">
+          <span>처리 속도</span>
+          <strong id="fps">—</strong>
+          <canvas id="fps-trend" width="200" height="64" aria-hidden="true"></canvas>
         </div>
-        <div class="legend"><span>ROI 1 관찰</span><span>ROI 2 주의</span><span>ROI 3 핵심</span></div>
-        <div class="table-wrap"><table>
-          <thead><tr><th>ID</th><th>종류</th><th>신뢰도</th><th>ROI</th><th>체류</th><th>상태</th></tr></thead>
-          <tbody id="tracks"></tbody>
-        </table></div>
+        <div class="panel readout readout-latency">
+          <span>추론 지연</span>
+          <strong id="latency">—</strong>
+          <canvas id="latency-trend" width="200" height="64" aria-hidden="true"></canvas>
+        </div>
+        <div class="panel readout readout-temperature">
+          <span>장치 온도</span>
+          <strong id="temperature">—</strong>
+          <canvas id="temperature-trend" width="200" height="64" aria-hidden="true"></canvas>
+        </div>
       </section>
-      <aside>
-        <section class="panel">
-          <div class="section-head"><h2>장치 상태</h2></div>
-          <dl id="devices"></dl>
-        </section>
-        <section class="panel">
-          <div class="section-head"><h2>ROI 설정</h2><button type="button" id="edit">편집</button></div>
-          <div class="editor" id="editor" hidden>
-            <p>영상 클릭으로 점을 추가하세요. 번호가 있는 꼭짓점은 드래그할 수 있습니다.</p>
-            <div class="inputs"><label>단계 <select id="zone-level"><option value="1">ROI 1</option><option value="2">ROI 2</option><option value="3">ROI 3</option></select></label>
-            <label>이름 <input id="zone-name" maxlength="80" autocomplete="off"></label></div>
-            <div class="buttons"><button type="button" id="undo">마지막 점 제거</button><button type="button" id="delete">구역 삭제</button></div>
-            <div class="buttons"><button type="button" id="reload">다시 불러오기</button><button type="button" id="save" class="primary">저장</button></div>
-          </div>
-          <div id="roi-info"></div>
-          <p id="roi-message" role="status"></p>
-        </section>
-        <details class="panel"><summary>판단 정책</summary><dl id="policy"></dl></details>
-      </aside>
-    </div>
-    <section class="panel events">
-      <div class="section-head"><h2>최근 이벤트</h2><span>UTC</span></div>
-      <div class="table-wrap"><table>
-        <thead><tr><th>시각</th><th>이벤트</th><th>객체</th><th>장치 응답</th><th>전송</th></tr></thead>
-        <tbody id="events"></tbody>
-      </table></div>
-      <pre id="event-detail" hidden></pre>
-    </section>
-  </main>
+
+      <div class="layout">
+        <div class="vision-stack">
+          <section class="panel vision" aria-labelledby="camera-title">
+            <div class="section-head camera-head">
+              <div class="camera-label">
+                <span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></span>
+                <div><h2 id="camera-title">감시 영상</h2><span id="mode">연결 중</span></div>
+              </div>
+              <span id="resolution" class="numeric resolution"></span>
+            </div>
+            <div class="feed">
+              <div id="viewport">
+                <img id="frame" alt="SiteGuard 카메라 또는 테스트 영상" hidden>
+                <canvas id="overlay" width="640" height="480" aria-label="감지 객체와 ROI"></canvas>
+                <p id="polygon-progress" role="status" hidden></p>
+                <div id="empty-frame" role="status">
+                  <svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>
+                  <span id="empty-frame-message">영상 입력 대기</span>
+                </div>
+              </div>
+            </div>
+            <section id="roi-tools" class="roi-tools" aria-labelledby="roi-title" tabindex="-1">
+              <div class="section-head">
+                <div class="roi-heading"><h2 id="roi-title">감시 구역</h2><p id="roi-info"></p></div>
+                <button type="button" id="edit" aria-expanded="false" aria-controls="editor" disabled>
+                  <svg class="icon action-icon" aria-hidden="true"><use href="#i-edit"/></svg><span id="edit-label">편집</span>
+                </button>
+              </div>
+              <div class="roi-pickers" role="group" aria-label="영상에서 편집할 구역 선택">
+                <button type="button" data-editor-roi="1" aria-pressed="false" disabled><span><strong>ROI 1</strong> 관찰</span><svg class="icon action-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+                <button type="button" data-editor-roi="2" aria-pressed="false" disabled><span><strong>ROI 2</strong> 주의</span><svg class="icon action-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+                <button type="button" data-editor-roi="3" aria-pressed="false" disabled><span><strong>ROI 3</strong> 핵심</span><svg class="icon action-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+              </div>
+              <fieldset class="editor" id="editor" aria-label="ROI 폴리곤 편집" hidden>
+                <p>영상에서 꼭짓점을 차례로 찍고, 첫 점이나 <strong>모양 닫기</strong>를 눌러 완성하세요. 닫은 뒤에도 꼭짓점을 드래그할 수 있습니다.</p>
+                <div class="buttons polygon-actions">
+                  <button type="button" id="redraw"><svg class="icon action-icon" aria-hidden="true"><use href="#i-target"/></svg>폴리곤 그리기</button>
+                  <button type="button" id="finish-polygon" disabled>모양 닫기</button>
+                  <button type="button" id="undo" disabled>마지막 점 제거</button>
+                </div>
+                <div class="inputs">
+                  <label>단계 <select id="zone-level"><option value="1">ROI 1</option><option value="2">ROI 2</option><option value="3">ROI 3</option></select></label>
+                  <label>이름 <input id="zone-name" maxlength="80" autocomplete="off"></label>
+                </div>
+                <div class="editor-actions">
+                  <div class="buttons">
+                    <button type="button" id="delete">구역 삭제</button>
+                  </div>
+                  <div class="buttons">
+                    <button type="button" id="reload">다시 불러오기</button>
+                    <button type="button" id="save" class="primary" disabled>저장<svg class="icon action-icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+                  </div>
+                </div>
+              </fieldset>
+              <p id="roi-message" role="status"></p>
+            </section>
+          </section>
+
+          <section class="panel" aria-labelledby="tracks-title">
+            <div class="section-head"><h2 id="tracks-title">객체 추적</h2></div>
+            <div class="table-wrap"><table aria-labelledby="tracks-title">
+              <thead><tr><th scope="col">ID</th><th scope="col">종류</th><th scope="col">신뢰도</th><th scope="col">ROI</th><th scope="col">체류</th><th scope="col">상태</th></tr></thead>
+              <tbody id="tracks"><tr><td colspan="6">추적 정보 확인 중</td></tr></tbody>
+            </table></div>
+          </section>
+        </div>
+
+        <aside class="controls" aria-label="추론과 장치 상태">
+          <section class="panel">
+            <div class="section-head"><h2>AI 추론</h2><span id="inference-state" class="status-chip" role="status">확인 중</span></div>
+            <div class="inference-controls">
+              <div class="inference-meta"><span>실행 환경</span><strong id="inference-backend" class="numeric">—</strong></div>
+              <button type="button" id="inference-toggle" class="toggle" aria-pressed="false" disabled>
+                <span id="inference-toggle-label">추론 켜기</span><span class="switch-track" aria-hidden="true"></span>
+              </button>
+              <p id="inference-message" role="status" hidden></p>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="section-head"><h2>시스템 상태</h2><span id="telemetry-status"></span></div>
+            <div class="system-metrics">
+              <div class="system-metric"><div><label for="cpu-meter">CPU</label><strong id="cpu">—</strong></div><meter id="cpu-meter" min="0" max="100" value="0" hidden></meter></div>
+              <div class="system-metric"><div><label for="gpu-meter">GPU</label><strong id="gpu">—</strong></div><meter id="gpu-meter" min="0" max="100" value="0" hidden></meter></div>
+              <div class="system-metric"><div><label for="memory-meter">메모리 사용량</label><strong id="memory">—</strong></div><meter id="memory-meter" min="0" max="100" value="0" hidden></meter></div>
+              <div class="uptime"><span>가동 시간</span><strong id="uptime">—</strong></div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="section-head"><h2>장치 상태</h2><span id="alert" class="status-chip">확인 중</span></div>
+            <dl id="devices"></dl>
+          </section>
+
+          <details class="panel policy">
+            <summary><span>판단 정책</span><svg class="icon action-icon" aria-hidden="true"><use href="#i-caret"/></svg></summary>
+            <dl id="policy"></dl>
+          </details>
+        </aside>
+      </div>
+
+      <section id="event-log" class="panel events" aria-labelledby="events-title" tabindex="-1">
+        <div class="section-head"><h2 id="events-title">최근 이벤트</h2><span>한국 시간 · KST</span></div>
+        <div class="event-filters">
+          <label for="event-category">이벤트 분류</label>
+          <select id="event-category">
+            <option value="">모든 분류</option>
+            <option value="pir_idle">PIR 센서 감지 안 됨</option>
+            <option value="pir_detected">PIR 센서 감지됨 · ROI 확인 중</option>
+            <option value="roi1">ROI 1 침범</option>
+            <option value="roi2">ROI 2 침범</option>
+            <option value="roi3">ROI 3 침범</option>
+            <option value="system">장치·기존 상세 기록</option>
+          </select>
+        </div>
+        <div class="table-wrap"><table aria-labelledby="events-title">
+          <thead><tr><th scope="col">한국 시각</th><th scope="col">구분</th><th scope="col">이벤트</th><th scope="col">객체</th><th scope="col">장치 응답</th><th scope="col">전송</th><th scope="col">영상</th></tr></thead>
+          <tbody id="events"><tr><td colspan="7">이벤트 불러오는 중</td></tr></tbody>
+        </table></div>
+        <div id="event-detail" hidden>
+          <div class="section-head"><h3>이벤트 상세</h3><button type="button" id="close-event">닫기</button></div>
+          <pre id="event-json"></pre>
+        </div>
+      </section>
+    </main>
+  </div>
 </body>
 </html>

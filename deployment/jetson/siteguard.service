@@ -1,5 +1,5 @@
 [Unit]
-Description=SiteGuard local monitoring engine
+Description=SiteGuard local monitoring and dashboard
 After=local-fs.target
 StartLimitIntervalSec=90
 StartLimitBurst=5
@@ -10,12 +10,14 @@ User=siteguard
 SupplementaryGroups=video dialout
 WorkingDirectory=/opt/siteguard
 EnvironmentFile=-/opt/siteguard/.env
-ExecStart=/opt/siteguard/.venv-jetson/bin/python -m siteguard --config config/jetson.yaml
+ExecStart=/opt/siteguard/.venv-jetson/bin/python -m siteguard --config config/edge-server.yaml
 Restart=on-failure
 RestartSec=4
 TimeoutStopSec=25
 KillSignal=SIGTERM
 UMask=0077
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 OPENBLAS_CORETYPE=ARMV8
+NoNewPrivileges=yes
 
 [Install]
 WantedBy=multi-user.target

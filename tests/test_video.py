@@ -22,6 +22,21 @@ except ImportError:
 
 @unittest.skipIf(cv2 is None, "Optional OpenCV and NumPy required")
 class VideoTests(unittest.TestCase):
+    def test_sleep_finishes_pending_clip_and_discards_pre_sleep_buffer(self):
+        with TemporaryDirectory() as directory:
+            recorder = VideoRecorder(dict(load()['recording'], directory=directory))
+            try:
+                recorder.observe(Frame(np.full((48, 64, 3), 100, dtype=np.uint8), 64, 48, 0, None, None))
+                recorder.mark(['sleep-event'], 0)
+                recorder.pause()
+                self.assertIsNone(recorder.pending)
+                self.assertFalse(recorder.ring)
+                self.assertEqual(recorder.ring_bytes, 0)
+                self.assertIsNone(recorder.last_sample)
+            finally:
+                recorder.close()
+            self.assertTrue(any(ids == ['sleep-event'] and filename for ids, filename, _ in recorder.drain()))
+
     def test_annotated_classroom_video_uses_policy_and_preserves_input_frames(self):
         with TemporaryDirectory() as directory:
             source, output, roi = (Path(directory, name) for name in ("input.avi", "output.mp4", "roi.json"))
@@ -73,7 +88,8 @@ class VideoTests(unittest.TestCase):
             self.assertAlmostEqual(float(frames[0].image[35, 30].mean()), 110, delta=10)
             # The lower subtitle changes from neutral to yellow for ROI 2 and red for ROI 3.
             yellow = frames[36].image[221:232, 8:160].astype(int)
-            red = frames[49].image[221:232, 8:160].astype(int)
+            # ROI 3 starts near 9s; the new one-second dwell makes 10.2s critical.
+            red = frames[51].image[221:232, 8:160].astype(int)
             self.assertGreater(int((yellow[:, :, 1] - yellow[:, :, 0]).max()), 75)
             self.assertGreater(int((red[:, :, 2] - red[:, :, 1]).max()), 100)
             with self.assertRaisesRegex(ValueError, "Output already exists"):

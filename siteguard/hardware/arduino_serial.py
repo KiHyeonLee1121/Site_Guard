@@ -94,8 +94,24 @@ class SerialActuator:
             raise SerialProtocolError("{} rejected: {}".format(command, reply.error))
         self._update_status(reply)
 
-    def _serve(self, link):
+    def _make_link(self, transport):
+        return SerialLink(transport, self.config["timeout"], self.config["retries"])
+
+    def _start_link(self, link):
+        self._clear_link(link)
+
+    def _clear_link(self, link):
         self._sync(link, "ALL_OFF")
+
+    def _refresh_link(self, link, desired):
+        if desired.brightness and self.status["brightness"] != desired.brightness:
+            # Restore LED after reconnect without replaying sound.
+            self._sync(link, "SET_LED", desired.brightness)
+        else:
+            self._sync(link, "GET_STATUS")
+
+    def _serve(self, link):
+        self._start_link(link)
         restore = True
         leased_off = True
         while not self.stop.is_set():
@@ -112,19 +128,16 @@ class SerialActuator:
                 if pending is not None:
                     self._result(pending[0], {"ok": False, "error": "analysis_stale"}, None)
                 if not leased_off:
-                    self._sync(link, "ALL_OFF")
+                    self._clear_link(link)
                     LOG.warning("Analysis heartbeat expired; Arduino outputs reset")
                 restore = False
                 leased_off = True
-                self._sync(link, "GET_STATUS")
+                self._refresh_link(link, OFF)
                 continue
             if pending is not None:
                 self._send_output(link, pending)
-            elif desired.brightness and self.status["brightness"] != desired.brightness:
-                # Restore LED after reconnect or a stale lease without replaying sound.
-                self._sync(link, "SET_LED", desired.brightness)
             else:
-                self._sync(link, "GET_STATUS")
+                self._refresh_link(link, desired)
             restore = False
             leased_off = desired == OFF
 
@@ -152,9 +165,9 @@ class SerialActuator:
             link = None
             try:
                 with self.serial.Serial(self.config["port"], self.config["baud"], timeout=self.config["timeout"],
-                                        write_timeout=self.config["timeout"]) as transport:
+                                        write_timeout=self.config["timeout"], exclusive=True) as transport:
                     transport.reset_input_buffer()
-                    link = SerialLink(transport, self.config["timeout"], self.config["retries"])
+                    link = self._make_link(transport)
                     try:
                         self._serve(link)
                     finally:
@@ -165,9 +178,9 @@ class SerialActuator:
                                 if pending is not None and pending[1] == OFF:
                                     self._send_output(link, pending)
                                 else:
-                                    self._sync(link, "ALL_OFF")
+                                    self._clear_link(link)
                             except (OSError, self.serial.SerialException) as error:
-                                LOG.warning("Shutdown ALL_OFF unconfirmed: %s", error)
+                                LOG.warning("Arduino shutdown clear unconfirmed: %s", error)
             except (OSError, self.serial.SerialException) as error:
                 LOG.warning("Serial unavailable on %s: %s", self.config["port"], error)
             self.status = {"connection": "offline", "brightness": None, "sound": None, "pir": None}

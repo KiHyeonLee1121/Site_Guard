@@ -10,6 +10,11 @@ ROI 편집에서 단계를 고르고 영상을 클릭해 꼭짓점을 추가합�
 
 HTTP 프레임은 기본 최대 5Hz와 너비 640px JPEG 프리뷰를 사용합니다. Canvas는 원본 해상도에 맞춰 박스 및 ROI를 그립니다. `GET /api/status`, `GET /api/frame.jpg`, `GET /api/events`, `GET /api/events/<이벤트 ID>`, `GET /api/roi`, `GET /api/policy`가 조회를 제공합니다. 변경은 JSON `PUT /api/roi`와 현재 revision, `X-SiteGuard-ROI: 1`가 필요합니다.
 
+이벤트 시각은 한국 시간(KST)으로 표시합니다. 이벤트 구분 필터는 PIR 미감지,
+감지, ROI 1·2·3을 선택할 수 있습니다. API의 `category` 값은 `pir_idle`,
+`pir_detected`, `roi1`, `roi2`, `roi3`, `system`입니다. `/api/status`의 `camera`는
+절전 상태와 종료까지 남은 초를 제공합니다. [PIR 절전 정책](PIR_CAMERA.md)을 참고하세요.
+
 ## Wi-Fi 시연
 
 Jetson과 노트북을 같은 실습용 AP에 연결합니다. Jetson Nano에 인터페이스가 없으면 Linux 드라이버가 맞는 USB Wi-Fi 어댑터를 사용합니다. Jetson이 받은 주소를 `ip -brief address`로 확인합니다. Ethernet으로도 개발할 수 있습니다.

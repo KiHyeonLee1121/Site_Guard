@@ -1,11 +1,15 @@
 """TensorRT 8 fixed-batch raw YOLO11 adapter. Load only on demand."""
 
+from contextlib import ExitStack
 import json
+import logging
 from pathlib import Path
 from time import perf_counter
 import math
 
 from .detector_base import Detector, class_ids, make_detection
+
+LOG = logging.getLogger("siteguard.tensorrt")
 
 
 def letterbox(cv2, image, height, width):
@@ -61,19 +65,30 @@ class TensorRTDetector(Detector):
         try:
             import cv2
             import numpy as np
-            import pycuda.driver as cuda
             import tensorrt as trt
         except ImportError as error:
-            raise RuntimeError("TensorRT backend requires the Jetson TensorRT 8 Python bindings and PyCUDA") from error
+            raise RuntimeError("TensorRT backend requires OpenCV, NumPy and the Jetson TensorRT 8 Python bindings") from error
 
-        self.cv2, self.np, self.cuda = cv2, np, cuda
+        self.cv2, self.np = cv2, np
         self.confidence, self.timing = config["confidence"], {}
-        cuda.init()
         device = config["device"]
         if device != "cuda" and not (device.startswith("cuda:") and device[5:].isdigit()):
             raise ValueError("Use --device cuda:0 for the Jetson GPU")
-        self.cuda_context = cuda.Device(int(device[5:]) if ":" in device else 0).make_context()
+        device_index = int(device[5:]) if ":" in device else 0
+        self.cuda_context = None
+        try:
+            import pycuda.driver as cuda
+        except (ImportError, OSError):
+            from .cuda_runtime import CudaRuntime
+            self.cuda = CudaRuntime(device_index)
+        else:
+            self.cuda = cuda
+            cuda.init()
+            self.cuda_context = cuda.Device(device_index).make_context()
+
+        self.buffers = ExitStack()
         self.allocations = []
+        self.context = self.engine = self.runtime = self.stream = None
         try:
             self.logger = trt.Logger(trt.Logger.WARNING)
             self.runtime = trt.Runtime(self.logger)
@@ -93,17 +108,33 @@ class TensorRTDetector(Detector):
                     or out[:2] != (1, len(spec["names"]) + 4) or out[-1] <= 0
                     or any(t not in (np.float16, np.float32) for t in self.types)):
                 raise ValueError("Unexpected TensorRT shape/dtype. Use the documented raw YOLO11 export.")
-            self.stream = cuda.Stream()
-            self.host_out = cuda.pagelocked_empty(out, dtype=self.types[self.output_index])
-            self.host_in = cuda.pagelocked_empty(self.shapes[self.input_index], dtype=self.types[self.input_index])
-            for buf in (self.host_in, self.host_out) if self.input_index == 0 else (self.host_out, self.host_in):
-                self.allocations.append(cuda.mem_alloc(buf.nbytes))
-        except Exception:
-            self._release()
-            self.cuda_context.pop()
-            self.cuda_context.detach()
+            if self.cuda_context is None:
+                host_buffer = np.empty
+            else:
+                self.stream = self.cuda.Stream()
+                host_buffer = self.cuda.pagelocked_empty
+            buffers = [host_buffer(shape, dtype=dtype) for shape, dtype in zip(self.shapes, self.types)]
+            self.host_in = buffers[self.input_index]
+            self.host_out = buffers[self.output_index]
+            for buffer in buffers:
+                if self.cuda_context is None:
+                    allocation = self.cuda.allocate(buffer.nbytes)
+                    self.buffers.callback(self.cuda.free, allocation)
+                else:
+                    allocation = self.cuda.mem_alloc(buffer.nbytes)
+                    self.buffers.callback(allocation.free)
+                self.allocations.append(allocation)
+            self.bindings = [int(pointer) for pointer in self.allocations]
+        except BaseException:
+            try:
+                self._release()
+            finally:
+                if self.cuda_context is not None:
+                    self.cuda_context.pop()
+                    self.cuda_context.detach()
             raise
-        self.cuda_context.pop()
+        if self.cuda_context is not None:
+            self.cuda_context.pop()
 
     def detect(self, frame):
         start = perf_counter()
@@ -111,15 +142,22 @@ class TensorRTDetector(Detector):
         rgb, transform = letterbox(self.cv2, frame.image, h, w)
         self.host_in[0] = rgb.transpose(2, 0, 1).astype(self.np.float32) / 255.0
         prepared = perf_counter()
-        self.cuda_context.push()
-        try:
-            self.cuda.memcpy_htod_async(self.allocations[self.input_index], self.host_in, self.stream)
-            if not self.context.execute_async_v2([int(ptr) for ptr in self.allocations], self.stream.handle):
+        device_in, device_out = self.allocations[self.input_index], self.allocations[self.output_index]
+        if self.cuda_context is None:
+            self.cuda.upload(device_in, self.host_in)
+            if not self.context.execute_v2(self.bindings):
                 raise RuntimeError("TensorRT inference failed")
-            self.cuda.memcpy_dtoh_async(self.host_out, self.allocations[self.output_index], self.stream)
-            self.stream.synchronize()
-        finally:
-            self.cuda_context.pop()
+            self.cuda.download(self.host_out, device_out)
+        else:
+            self.cuda_context.push()
+            try:
+                self.cuda.memcpy_htod_async(device_in, self.host_in, self.stream)
+                if not self.context.execute_async_v2(self.bindings, self.stream.handle):
+                    raise RuntimeError("TensorRT inference failed")
+                self.cuda.memcpy_dtoh_async(self.host_out, device_out, self.stream)
+                self.stream.synchronize()
+            finally:
+                self.cuda_context.pop()
         done = perf_counter()
         result = decode(self.cv2, self.np, frame, self.host_out[0], self.names, self.confidence, transform)
         self.timing = {"preprocess_ms": (prepared - start) * 1000, "inference_ms": (done - prepared) * 1000,
@@ -127,15 +165,20 @@ class TensorRTDetector(Detector):
         return result
 
     def _release(self):
-        for allocation in self.allocations:
-            allocation.free()
-        self.allocations.clear()
         self.context = self.engine = self.runtime = self.stream = None
+        try:
+            self.buffers.close()
+        except Exception:
+            LOG.exception("Failed to release TensorRT device buffers")
+        self.allocations.clear()
 
     def close(self):
-        self.cuda_context.push()
+        context, self.cuda_context = self.cuda_context, None
+        if context is not None:
+            context.push()
         try:
             self._release()
         finally:
-            self.cuda_context.pop()
-            self.cuda_context.detach()
+            if context is not None:
+                context.pop()
+                context.detach()

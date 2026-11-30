@@ -1,6 +1,7 @@
 """Normalized polygon geometry and thread-safe, atomic ROI configuration."""
 
 import json
+from math import isfinite
 import os
 import tempfile
 from pathlib import Path
@@ -35,6 +36,38 @@ def contains(polygon, point):
         if (a[1] > y) != (b[1] > y) and x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]:
             inside = not inside
     return inside
+
+
+def clip_axis(points, axis, boundary, direction):
+    """Clip a polygon against one side of an axis-aligned rectangle."""
+    result = []
+    previous = points[-1]
+    previous_inside = direction * (previous[axis] - boundary) >= 0
+    other = 1 - axis
+    for vertex in points:
+        inside = direction * (vertex[axis] - boundary) >= 0
+        if inside != previous_inside:
+            fraction = (boundary - previous[axis]) / (vertex[axis] - previous[axis])
+            coordinate = previous[other] + fraction * (vertex[other] - previous[other])
+            result.append((boundary, coordinate) if axis == 0 else (coordinate, boundary))
+        if inside:
+            result.append(vertex)
+        previous, previous_inside = vertex, inside
+    return result
+
+
+def overlaps_box(polygon, box):
+    x1, y1, x2, y2 = box
+    clipped = polygon
+    for axis, boundary, direction in ((0, x1, 1), (0, x2, -1), (1, y1, 1), (1, y2, -1)):
+        if len(clipped) < 3:
+            return False
+        clipped = clip_axis(clipped, axis, boundary, direction)
+    if len(clipped) < 3:
+        return False
+    origin = clipped[0]
+    twice_area = sum(cross(origin, a, b) for a, b in zip(clipped[1:], clipped[2:]))
+    return abs(twice_area) > EPSILON
 
 
 def validate_zones(payload):
@@ -92,6 +125,11 @@ class ROIManager:
         with self.lock:
             return self.revision, self.payload
 
+    def calibrated(self, revision=None):
+        with self.lock:
+            return ((revision is None or revision == self.revision)
+                    and not self.using_example and bool(self.payload["zones"]))
+
     def save(self, payload, expected=None):
         validated = validate_zones(payload)
         with self.lock:
@@ -115,11 +153,9 @@ class ROIManager:
             return self.revision
 
     @staticmethod
-    def foot_point(bbox, width, height):
-        x1, _, x2, y2 = bbox
-        return ((x1 + x2) / (2 * width), y2 / height)
-
-    @staticmethod
     def classify(payload, bbox, width, height):
-        point = ROIManager.foot_point(bbox, width, height)
-        return max((z["level"] for z in payload["zones"] if contains(z["points"], point)), default=0)
+        x1, y1, x2, y2 = bbox
+        if width <= 0 or height <= 0 or x1 >= x2 or y1 >= y2 or not all(map(isfinite, bbox)):
+            return 0
+        box = (x1 / width, y1 / height, x2 / width, y2 / height)
+        return max((zone["level"] for zone in payload["zones"] if overlaps_box(zone["points"], box)), default=0)

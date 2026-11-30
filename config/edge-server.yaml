@@ -1,0 +1,11 @@
+{
+  "source": {"kind": "camera", "camera_index": 0, "reconnect_sec": 3.0},
+  "vision": {"backend": "onnx", "model": "models/local/yolo11n.onnx", "input_size": 320,
+             "device": "cpu", "idle_hz": 4.0, "active_hz": 10.0, "start_enabled": true},
+  "dashboard": {"enabled": true, "host": "127.0.0.1", "port": 8080, "preview_hz": 5.0},
+  "serial": {"enabled": true, "protocol": "controller-v2",
+             "port": "/dev/serial/by-id/usb-Arduino_Nano_33_BLE_A61A4906A6551C28-if00", "timeout": 0.7},
+  "recording": {"enabled": true},
+  "pir": {"camera_control": true, "camera_off_delay_sec": 10.0, "emit_initial": true},
+  "log_file": ""
+}

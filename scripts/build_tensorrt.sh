@@ -20,8 +20,16 @@ if [[ ! -x "$trtexec" ]]; then
   fi
 fi
 help="$("$trtexec" --help 2>&1 || true)"
-if [[ "$help" != *--workspace* || "$help" != *--skipInference* ]]; then
-  echo "This script expects the TensorRT 8 trtexec workspace and skipInference options." >&2
+if [[ "$help" != *--workspace* ]]; then
+  echo "This script expects the TensorRT 8 trtexec workspace option." >&2
+  exit 2
+fi
+if [[ "$help" == *--skipInference* ]]; then
+  build_only=--skipInference
+elif [[ "$help" == *--buildOnly* ]]; then
+  build_only=--buildOnly
+else
+  echo "trtexec must support --skipInference or --buildOnly." >&2
   exit 2
 fi
 python3 - "$onnx" <<'PY'
@@ -34,7 +42,7 @@ if metadata.get("format") != "yolo11-raw-v1" or metadata.get("onnx_sha256") != h
 PY
 partial="$(mktemp "${output}.part.XXXXXX")"
 trap 'rm -f -- "$partial"' EXIT
-"$trtexec" --onnx="$onnx" --fp16 "--workspace=${SITEGUARD_TRT_WORKSPACE_MB:-512}" --skipInference "--saveEngine=$partial"
+"$trtexec" --onnx="$onnx" --fp16 "--workspace=${SITEGUARD_TRT_WORKSPACE_MB:-512}" "$build_only" "--saveEngine=$partial"
 [[ -s "$partial" ]]
 mv -- "$partial" "$output"
 echo "Engine written to $output"

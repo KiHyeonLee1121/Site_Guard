@@ -1,4 +1,4 @@
-"""Dwell accumulates only between sufficiently close observations in ROI 2."""
+"""Dwell accumulates only between sufficiently close observations in a warning ROI."""
 
 class DwellTimer:
     def __init__(self, max_gap):

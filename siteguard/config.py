@@ -54,7 +54,7 @@ def merge(target, updates, prefix=""):
 
 def validate(c):
     s, v, t, p = (c[k] for k in ("source", "vision", "tracker", "policy"))
-    if s["kind"] not in ("mock", "video", "camera") or v["backend"] not in ("mock", "jetson", "yolo", "tensorrt"):
+    if s["kind"] not in ("mock", "video", "camera") or v["backend"] not in ("mock", "jetson", "yolo", "tensorrt", "onnx"):
         raise ValueError("Unknown source or inference backend")
     if (s["kind"] == "mock") != (v["backend"] == "mock"):
         raise ValueError("Mock source requires the mock detector. Camera/video require a real detector.")
@@ -64,12 +64,17 @@ def validate(c):
         raise ValueError("Capture dimensions, FPS and recovery times must be positive")
     if not (0 < t["min_iou"] <= 1 and 0 < t["center_gate"] <= 1 and t["max_tracks"] and t["ttl"] > 0):
         raise ValueError("Invalid tracker settings")
-    if not (p["critical_frames"] >= 1 and p["max_dwell_gap"] > 0 and p["repeat_sec"] > 0):
+    if not (p["critical_dwell"] > 0 and all(value > 0 for value in p["dwell"].values())
+            and p["max_dwell_gap"] > 0 and p["repeat_sec"] > 0):
         raise ValueError("Invalid policy timing")
     if max(p["brightness"].values()) > 100:
         raise ValueError("Brightness must be within 0–100")
+    if c["pir"]["camera_off_delay_sec"] <= 0:
+        raise ValueError("PIR camera shutdown delay must be positive")
     serial = c["serial"]
-    # The firmware drops outputs after a 3-second contact lapse.
+    if serial["protocol"] not in ("sg1", "controller-v2"):
+        raise ValueError("Unknown Arduino serial protocol")
+    # Keep heartbeat timing within the shorter SG1 watchdog.
     if not (0 < serial["heartbeat_sec"] < 3 and 0 < serial["timeout"] < 3
             and serial["baud"] and serial["reconnect_sec"] and serial["retries"] <= 5):
         raise ValueError("Invalid serial timing, baud, or retry limit")

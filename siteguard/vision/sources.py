@@ -2,6 +2,7 @@
 
 import logging
 import math
+import os
 from pathlib import Path
 from threading import Condition, Event, Thread
 import time
@@ -107,24 +108,106 @@ class VideoSource:
             cap.release()
 
 
+def camera_usb_node(index):
+    """Resolve only the selected V4L2 camera's parent USB device, if present."""
+    name = 'video' + str(index) if isinstance(index, int) else Path(str(index)).name
+    if not name.startswith('video') or not name[5:].isdigit():
+        return None
+    device = Path('/sys/class/video4linux') / name / 'device'
+    if not device.exists():
+        return None
+    resolved = device.resolve()
+    for parent in (resolved,) + tuple(resolved.parents):
+        if (parent / 'busnum').is_file() and (parent / 'devnum').is_file():
+            bus, number = (int((parent / key).read_text()) for key in ('busnum', 'devnum'))
+            return '/dev/bus/usb/{:03d}/{:03d}'.format(bus, number)
+    return None
+
+
+class USBWakeReference:
+    """Keep usbfs awake during capture/retries; release with the PIR sleep.
+
+    An open usbfs file prevents runtime autosuspend (Linux USB PM documentation).
+    It is read-only, claims no interface and changes no sysfs settings or permissions.
+    """
+    def __init__(self):
+        self.fd = self.path = None
+        self.warned = False
+
+    def acquire(self, index):
+        try:
+            path = camera_usb_node(index)
+            if path == self.path and self.fd is not None:
+                return
+            self.release()
+            if path:
+                self.fd = os.open(path, os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0))
+                self.path = path
+                self.warned = False
+        except (OSError, ValueError) as error:
+            if not self.warned:
+                LOG.warning('USB camera wake reference unavailable: %s', error)
+                self.warned = True
+
+    def release(self):
+        fd, self.fd, self.path = self.fd, None, None
+        if fd is not None:
+            os.close(fd)
+
+
 class LatestCamera:
     def __init__(self, config):
         self.config = config
-        self.cv2 = open_cv()
+        self.cv2 = None
         self.ready = Condition()
         self.shutdown = Event()
         self.latest = None
         self.version = self.dropped = self.read_version = 0
         self.status = "connecting"
+        self.error = None
+        self.enabled = True
+        self.capture_generation = 0
+        self.capture_open = False
+        self.open_count = self.close_count = 0
+        self.usb_wake = USBWakeReference()
         self.thread = Thread(target=self._capture, daemon=True, name="camera-capture")
 
+    def set_enabled(self, enabled):
+        with self.ready:
+            if self.enabled == enabled:
+                return
+            self.enabled = enabled
+            self.capture_generation += 1
+            self.latest = None
+            self.version += 1
+            self.error = None
+            self.status = 'connecting' if enabled else 'sleeping'
+            self.ready.notify_all()
+
+    def _requested(self, generation):
+        with self.ready:
+            return self.enabled and self.capture_generation == generation
+
     def _capture(self):
-        c, cv = self.config, self.cv2
+        c = self.config
         while not self.shutdown.is_set():
-            LOG.info("Opening camera %s", c["gstreamer"] or c["camera_index"])
+            with self.ready:
+                enabled, generation = self.enabled, self.capture_generation
+            if not enabled:
+                self.usb_wake.release()
+                self.shutdown.wait(.1)
+                continue
+            if not c['gstreamer']:
+                self.usb_wake.acquire(c['camera_index'])
+            if not self._requested(generation):
+                continue
             self.status = "connecting"
             cap = None
+            opened = False
             try:
+                if self.cv2 is None:
+                    self.cv2 = open_cv()
+                cv = self.cv2
                 if c["gstreamer"]:
                     cap = cv.VideoCapture(c["gstreamer"], cv.CAP_GSTREAMER)
                 else:
@@ -137,28 +220,57 @@ class LatestCamera:
                         cap.set(prop, c[key])
                 if not cap.isOpened():
                     raise RuntimeError("Camera open failed. Check device path and permissions.")
-                while not self.shutdown.is_set():
+                opened = self.capture_open = True
+                self.open_count += 1
+                failed_since = None
+                while not self.shutdown.is_set() and self._requested(generation):
                     began = time.monotonic()
                     ok, image = cap.read()
                     now = time.monotonic()
+                    if not self._requested(generation):
+                        break
                     if not ok:
-                        raise RuntimeError("Camera frame read failed")
+                        if failed_since is None:
+                            failed_since = now
+                        # UVC resume can briefly return empty frames. Keep the same
+                        # handle while warming up, but still reconnect on a real fault.
+                        if now - failed_since >= min(3.0, c['stale_sec']):
+                            raise RuntimeError("Camera frame read failed")
+                        self.shutdown.wait(.05)
+                        continue
+                    failed_since = None
                     h, w = image.shape[:2]
                     frame = Frame(image, w, h, now, began, None)
-                    self.status = "capturing"
                     with self.ready:
+                        if not self.enabled or self.capture_generation != generation:
+                            break
+                        self.error = None
+                        self.status = "capturing"
                         if self.read_version != self.version:
                             self.dropped += 1
                         self.version += 1
                         self.latest = frame
                         self.ready.notify()
-            except (RuntimeError, self.cv2.error) as error:
-                self.status = "disconnected"
-                LOG.warning("%s Retrying in %.1fs", error, c["reconnect_sec"])
+            except Exception as error:
+                if self._requested(generation):
+                    self.status = "disconnected" if self.cv2 is not None else "dependency_missing"
+                    if self.error != str(error):
+                        self.error = str(error)
+                        LOG.warning("%s Retrying in %.1fs", error, c["reconnect_sec"])
             finally:
                 if cap is not None:
                     cap.release()
-            self.shutdown.wait(c["reconnect_sec"])
+                if opened:
+                    self.close_count += 1
+                self.capture_open = False
+                with self.ready:
+                    if not self.enabled:
+                        self.status = 'sleeping'
+                        self.error = None
+                        self.usb_wake.release()
+            if self._requested(generation):
+                self.shutdown.wait(c["reconnect_sec"])
+        self.usb_wake.release()
 
     def frames(self, stop):
         self.thread.start()
@@ -166,7 +278,7 @@ class LatestCamera:
             while not stop.is_set():
                 with self.ready:
                     self.ready.wait_for(lambda: self.read_version != self.version, timeout=0.25)
-                    frame = self.latest if self.read_version != self.version else None
+                    frame = self.latest if self.enabled and self.read_version != self.version else None
                     self.read_version = self.version
                 yield frame
         finally:

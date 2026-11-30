@@ -6,6 +6,8 @@ import sqlite3
 import time
 from uuid import uuid4
 
+from .event_categories import category_for
+
 LOG = logging.getLogger("siteguard.events")
 
 
@@ -14,12 +16,15 @@ class EventLogger:
         self.database, self.source, self.cloud = database, source, cloud
         self.errors = 0
 
-    def write(self, kind, timestamp, track=None, output=None, command=None, clip=False, detail=None):
+    def write(self, kind, timestamp, track=None, output=None, command=None, clip=False, detail=None,
+              pir=None, camera_state=None):
         now = time.time()
         item = {"id": str(uuid4()), "utc": datetime.fromtimestamp(now, timezone.utc).isoformat(),
                 "kind": kind, "source": self.source, "source_time_s": timestamp,
                 "track": track._asdict() if track else None,
-                "output": output._asdict() if output else None, "detail": detail}
+                "output": output._asdict() if output else None, "detail": detail,
+                "pir": pir, "camera_state": camera_state}
+        item['category'] = category_for(item)
         try:
             self.database.add(item, self.cloud, command, clip, now)
         except sqlite3.Error:

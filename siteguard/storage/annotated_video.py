@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from siteguard.engine.roi_manager import ROIManager
 from siteguard.vision.sources import open_cv
 
 
@@ -75,8 +74,6 @@ class AnnotatedVideo:
             x1, y1, x2, y2 = map(round, det.bbox)
             color = COLORS[status.roi]
             cv.rectangle(image, (x1, y1), (x2, y2), color, weight)
-            foot_x, foot_y = ROIManager.foot_point(det.bbox, w, h)
-            cv.circle(image, (round(foot_x * w), round(foot_y * h)), weight * 3, color, -1, cv.LINE_AA)
             zone_label = "ROI {}".format(status.roi) if status.roi else "OUTSIDE"
             if status.roi == 2:
                 zone_label += " {:.1f}s".format(status.dwell)

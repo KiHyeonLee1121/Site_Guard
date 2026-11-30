@@ -24,7 +24,7 @@ class Pipeline:
         self.tracker.tracks.clear()
         return events, self.controller.reset()
 
-    def step(self, frame):
+    def step(self, frame, apply_output=None):
         start = perf_counter()
         detections = self.detector.detect(frame)
         inferred = perf_counter()
@@ -53,7 +53,12 @@ class Pipeline:
         statuses = [state.status() for state in self.states.values()]
         output = aggregate(statuses, self.policy)
         decided = perf_counter()
-        command = self.controller.apply(output)
+        if apply_output is None:
+            command = self.controller.apply(output)
+        else:
+            accepted, command = apply_output(self.controller.apply, output)
+            if not accepted:
+                return None
         timing = {"detector_ms": (inferred - start) * 1000, "tracking_ms": (tracked - inferred) * 1000,
                   "policy_ms": (decided - tracked) * 1000}
         timing.update(getattr(self.detector, "timing", {}))

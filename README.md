@@ -66,6 +66,22 @@ SITEGUARD_PYTHON=.venv-jetson/bin/python ./scripts/run_mock.sh --benchmark
 
 ## 작업 문서
 
+### Jetson의 SiteGuard 관제 화면
+
+서비스는 `config/edge-server.yaml`을 읽고 Jetson의 `127.0.0.1:8080`에서 대기합니다. 노트북에서 터널을 연 다음 [관제 화면](http://127.0.0.1:8080/)에 접속합니다.
+
+~~~powershell
+ssh -N -o AddressFamily=any -L 127.0.0.1:8080:127.0.0.1:8080 siteguard-jetson
+~~~
+
+기본 프로필은 COCO 사전학습 YOLO11n을 입력 크기 320의 ONNX로 실행합니다. TensorRT 엔진과 호환 바인딩을 갖춘 장치에서는 프로필의 `backend`, `device`, `model`, `metadata`를 GPU용 값으로 설정합니다. `vision.start_enabled`로 부팅 시 추론 시작 여부를 설정합니다. AI를 끄면 추적·체류 상태와 경고 출력이 초기화되고 이벤트 DB가 유지됩니다. 실기기 카메라는 PIR 감지 시 켜지며 10초 연속 미감지 시 캡처를 닫습니다. AI를 꺼도 PIR 기반 미리보기는 가능합니다. [PIR 절전·이벤트 구분](docs/PIR_CAMERA.md)을 참고하세요.
+
+운영 프로필은 `firmware/siteguard_controller/siteguard_controller.ino`의 Nano 33 BLE 컨트롤러 v2에 연결합니다. `serial.port`는 장치의 `/dev/serial/by-id/` 경로와 일치해야 합니다. Arduino를 연결하면 대시보드에서 PIR, LED, 스피커 상태를 확인할 수 있습니다. 현장 ROI를 하나 이상 저장하면 해당 구역의 자동 경고가 작동합니다. AI를 끄거나 ROI를 전부 지우면 경고가 해제됩니다. 정해진 클라우드 게이트웨이가 있을 때 환경 변수와 `cloud.enabled`를 설정합니다.
+
+영상 아래의 ROI 1·2·3 중 하나를 선택하고 **폴리곤 그리기**를 누릅니다. 영상에서 꼭짓점을 3~64개 찍고, 첫 꼭짓점이나 **모양 닫기**를 누릅니다. 닫은 뒤에도 꼭짓점을 드래그해 경계를 조정할 수 있습니다. **저장**하면 Jetson의 ROI 파일에 기록되고 다음 추론 프레임부터 적용됩니다.
+
+`deployment/jetson/siteguard.service`의 사용자와 프로젝트 경로를 설치 장치에 맞춰 적용합니다. 서비스 상태와 로그는 Jetson에서 `systemctl status siteguard.service`, `journalctl -u siteguard.service -n 40`으로 확인합니다.
+
 | 작업 | 문서 |
 | --- | --- |
 | 전체 시스템과 팀 인터페이스 | [아키텍처](docs/ARCHITECTURE.md) · [모듈 계약](docs/MODULE_INTERFACES.md) · [팀 개발](docs/TEAM_DEVELOPMENT.md) |

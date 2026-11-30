@@ -1,4 +1,23 @@
-# SG1 USB Serial 규약
+# SiteGuard USB Serial 규약
+
+## Nano 33 BLE 컨트롤러 v2
+
+운영 프로필의 `serial.protocol: controller-v2`는 [프로젝트 컨트롤러 스케치](../firmware/siteguard_controller/siteguard_controller.ino)를 사용합니다. USB CDC 115200 baud, ASCII 줄바꿈(LF) 규약입니다. Arduino의 PIR은 D2, LED 제어는 D3, DFPlayer는 Serial1에 연결합니다.
+
+| 관제 동작 | 시리얼 명령 |
+| --- | --- |
+| 연결 판별 | `HELLO` → `SITEGUARD_CONTROLLER_TEST:2` |
+| PIR·LED·스피커 상태 조회 및 연결 유지 | `GET_STATUS` |
+| 사람 주의·핵심 경고 | `WARN:PERSON:1` · `WARN:PERSON:2` |
+| 개 주의·핵심 경고 | `WARN:DOG:1` · `WARN:DOG:2` |
+| 현재 경고 재안내 | `REWARN` |
+| 출력 해제 | `CLEAR` |
+
+1차 경고에서 LED는 켜지고 핵심 경고에서 점멸합니다. 스피커 재생 상태는 DFPlayer 응답으로 확인합니다. USB 연결 복구 시 출력을 먼저 해제합니다. 이후 새로운 경고 전환이 들어오면 해당 경고를 보냅니다. 통신이 끊기면 펌웨어가 5초 뒤 출력을 해제합니다.
+
+운영 프로필은 USB 연결 직후 PIR과 장치 상태를 표시합니다. 예시 ROI가 적용 중이거나 저장된 구역이 비어 있으면 자동 경고가 잠깁니다. 현장 ROI를 저장하면 해당 구역의 판정이 LED와 스피커에 연결됩니다. 직접 진단할 때는 서비스를 잠시 중단한 상태에서 포트를 사용합니다.
+
+## SG1
 
 USB CDC, 설정값 기본 115200 baud, ASCII 96바이트 미만의 요청 본문과 LF. 응답은 LF 또는 CRLF입니다. 명령 ID는 대문자 16진수 8자리입니다.
 

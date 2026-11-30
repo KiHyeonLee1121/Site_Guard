@@ -66,6 +66,13 @@ class VideoRecorder:
         self.pending = {"ids": list(identifiers), "until": timestamp + self.config["post_sec"],
                         "frames": [data for _, data in self.ring], "size": self.ring_bytes}
 
+    def pause(self):
+        if self.pending:
+            self._dispatch()
+        self.ring.clear()
+        self.ring_bytes = 0
+        self.last_sample = None
+
     def _dispatch(self):
         job, self.pending = self.pending, None
         try:

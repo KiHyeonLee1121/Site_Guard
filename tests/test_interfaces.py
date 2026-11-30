@@ -202,7 +202,7 @@ class EndToEndTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = str(Path(directory, "db.sqlite3"))
             result = subprocess.run([sys.executable, "-m", "siteguard", "--source", "mock", "--dry-run",
-                                     "--benchmark", "--database", path, "--sync"],
+                                     "--benchmark", "--database", path, "--sync", "--roi-file", str(EXAMPLE_ROI)],
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             summary = json.loads(result.stdout)
